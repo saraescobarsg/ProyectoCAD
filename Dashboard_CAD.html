@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TRAB-01 · Monitoreo de Obra en Vivo</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-soft: #1a2540;
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --amber: #f59e0b;
+      --amber-glow: rgba(245, 158, 11, 0.22);
+      --emerald: #10b981;
+      --rose: #f43f5e;
+      --sky: #38bdf8;
+    }
+
+    * { box-sizing: border-box; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      /* Patrón arquitectónico sutil de fondo */
+      background-image:
+        radial-gradient(circle at 15% 15%, rgba(245, 158, 11, 0.08), transparent 35%),
+        radial-gradient(circle at 85% 80%, rgba(56, 189, 248, 0.07), transparent 40%),
+        linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    .app { max-width: 1040px; margin: 0 auto; }
+
+    /* CABECERA */
+    .topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 16px; background: var(--surface); border: 1px solid var(--border);
+      padding: 16px 22px; border-radius: 18px; margin-bottom: 22px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+    }
+
+    .worker-profile { display: flex; align-items: center; gap: 14px; }
+    .avatar-helmet {
+      width: 48px; height: 48px; border-radius: 14px;
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      display: grid; place-items: center; color: #0b1120;
+      box-shadow: 0 6px 18px var(--amber-glow);
+    }
+    .worker-title { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.02em; }
+    .conn-pill {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem;
+      color: var(--muted); margin-top: 2px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); }
+    .dot.ok { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      background: var(--surface-soft); color: var(--text); border: 1px solid var(--border);
+      padding: 10px 16px; border-radius: 12px; font-weight: 600; font-size: 0.88rem;
+      cursor: pointer; transition: all 0.2s ease; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .btn:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.28); }
+    .btn.sound-ready { background: rgba(16, 185, 129, 0.16); border-color: var(--emerald); color: #6ee7b7; }
+
+    /* BANNER DE IMPACTO */
+    .impact-banner {
+      display: none;
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      border-radius: 18px; padding: 20px 24px; margin-bottom: 22px;
+      justify-content: space-between; align-items: center; gap: 16px;
+      box-shadow: 0 12px 32px rgba(225, 29, 72, 0.45);
+      animation: shakePulse 0.9s infinite alternate;
+    }
+    @keyframes shakePulse {
+      from { transform: scale(1); }
+      to { transform: scale(1.012); }
+    }
+    .impact-info h2 { margin: 0 0 4px 0; font-size: 1.25rem; font-weight: 800; }
+    .impact-info p { margin: 0; font-size: 0.92rem; opacity: 0.92; }
+    .btn-dismiss {
+      background: #ffffff; color: #be123c; border: none; padding: 10px 18px;
+      border-radius: 12px; font-weight: 800; cursor: pointer;
+    }
+
+    /* TARJETAS PRINCIPALES */
+    .main-grid {
+      display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px; margin-bottom: 22px;
+    }
+    @media (max-width: 780px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 22px; padding: 26px; position: relative; overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.2);
+    }
+    .card-label {
+      font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); font-weight: 700; margin-bottom: 18px; display: block;
+    }
+
+    /* TARJETA DE ACTIVIDAD CON ILUSTRACIÓN */
+    .activity-stage {
+      display: flex; align-items: center; gap: 24px;
+    }
+    .tool-showcase {
+      width: 112px; height: 112px; border-radius: 24px; flex-shrink: 0;
+      background: linear-gradient(145deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.04));
+      border: 1px solid rgba(245, 158, 11, 0.3);
+      display: grid; place-items: center; color: var(--amber);
+      transition: all 0.3s ease;
+    }
+    .tool-showcase.danger {
+      background: linear-gradient(145deg, rgba(244, 63, 94, 0.25), rgba(244, 63, 94, 0.06));
+      border-color: var(--rose); color: var(--rose);
+    }
+    .tool-showcase.rest {
+      background: linear-gradient(145deg, rgba(56, 189, 248, 0.18), rgba(56, 189, 248, 0.04));
+      border-color: rgba(56, 189, 248, 0.3); color: var(--sky);
+    }
+    .activity-name {
+      font-size: 2.1rem; font-weight: 800; margin: 0 0 6px 0; letter-spacing: -0.03em;
+    }
+    .activity-sub { color: var(--muted); font-size: 0.95rem; margin: 0 0 14px 0; }
+    .status-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
+      background: var(--surface-soft); color: var(--text);
+    }
+
+    /* TARJETA DE PULSO CARDIACO */
+    .heart-stage { display: flex; flex-direction: column; justify-content: space-between; height: calc(100% - 32px); }
+    .heart-row { display: flex; align-items: center; gap: 18px; }
+    .heart-icon-box {
+      width: 72px; height: 72px; border-radius: 20px;
+      background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.28);
+      display: grid; place-items: center; color: var(--rose);
+    }
+    .heart-beat { animation: beat 1s infinite; }
+    @keyframes beat {
+      0%, 100% { transform: scale(1); }
+      25% { transform: scale(1.16); }
+      45% { transform: scale(0.98); }
+    }
+    .bpm-number { font-size: 2.8rem; font-weight: 800; line-height: 1; }
+    .bpm-unit { font-size: 1rem; color: var(--muted); font-weight: 600; }
+
+    /* HISTORIAL INTERACTIVO */
+    .history-header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 16px;
+    }
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; }
+    .filter-btn {
+      background: var(--surface-soft); border: 1px solid var(--border); color: var(--muted);
+      padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    .filter-btn.active { background: var(--amber); color: #0b1120; border-color: var(--amber); font-weight: 700; }
+
+    .timeline {
+      display: flex; flex-direction: column; gap: 10px;
+      max-height: 310px; overflow-y: auto; padding-right: 4px;
+    }
+    .timeline-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--surface-soft); border: 1px solid var(--border);
+      padding: 12px 16px; border-radius: 14px; transition: transform 0.15s ease;
+    }
+    .timeline-item:hover { transform: translateX(4px); }
+    .timeline-item.is-impact {
+      background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.45);
+    }
+    .tl-left { display: flex; align-items: center; gap: 12px; }
+    .tl-badge {
+      width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+      background: rgba(255,255,255,0.06); color: var(--amber); flex-shrink: 0;
+    }
+    .timeline-item.is-impact .tl-badge { background: rgba(244, 63, 94, 0.25); color: var(--rose); }
+    .tl-title { font-weight: 700; font-size: 0.95rem; }
+    .tl-desc { font-size: 0.8rem; color: var(--muted); }
+    .tl-right { text-align: right; flex-shrink: 0; }
+    .tl-bpm { font-weight: 700; font-size: 0.92rem; color: #fda4af; }
+    .tl-time { font-size: 0.78rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- BARRA SUPERIOR -->
+    <header class="topbar">
+      <div class="worker-profile">
+        <div class="avatar-helmet" title="Casco de seguridad">
+          <!-- Ilustración Casco de Obra -->
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 18h20"/><path d="M10 10V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5"/>
+            <path d="M4 15v-3a6 6 0 0 1 6-6h0"/><path d="M14 6h0a6 6 0 0 1 6 6v3"/>
+            <path d="M4 15a2 2 0 0 0-2 2v1h20v-1a2 2 0 0 0-2-2Z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="worker-title" id="workerName">TRAB-01 · Frente de Obra</div>
+          <div class="conn-pill">
+            <span class="dot" id="connDot"></span>
+            <span id="connLabel">Conectando al wearable...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="btnAudio" onclick="activarSonido()">🔇 Activar Alarma Sonora</button>
+        <button class="btn" onclick="simularImpacto()">⚡ Probar Alerta</button>
+        <button class="btn" onclick="limpiarHistorial()">🗑️ Limpiar</button>
+      </div>
+    </header>
+
+    <!-- ALERTA DE IMPACTO -->
+    <div class="impact-banner" id="impactBanner">
+      <div class="impact-info">
+        <h2>🚨 ¡ALERTA DE IMPACTO EN TRAB-01!</h2>
+        <p id="impactDetail">Se detectó un impacto o movimiento brusco en obra.</p>
+      </div>
+      <button class="btn-dismiss" onclick="cerrarBanner()">Entendido / Silenciar</button>
+    </div>
+
+    <!-- TARJETAS CENTRALES -->
+    <section class="main-grid">
+      <!-- Movimiento / Herramienta -->
+      <div class="card">
+        <span class="card-label">Actividad Detectada en Obra</span>
+        <div class="activity-stage">
+          <div class="tool-showcase" id="toolIconBox">
+            <!-- Ícono dinámico según actividad -->
+          </div>
+          <div>
+            <h1 class="activity-name" id="actTitle">Esperando...</h1>
+            <p class="activity-sub" id="actSub">Sin lecturas recibidas aún</p>
+            <div class="status-chip" id="actChip">● En espera de señal</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pulso Cardiaco -->
+      <div class="card">
+        <span class="card-label">Frecuencia Cardiaca</span>
+        <div class="heart-stage">
+          <div class="heart-row">
+            <div class="heart-icon-box">
+              <svg id="heartSvg" width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+              </svg>
+            </div>
+            <div>
+              <div>
+                <span class="bpm-number" id="bpmValue">--</span>
+                <span class="bpm-unit">LPM</span>
+              </div>
+              <div style="color: var(--muted); font-size: 0.9rem; margin-top: 4px;" id="bpmSub">Coloque el sensor en la muñeca</div>
+            </div>
+          </div>
+          <div class="status-chip" id="bpmChip" style="align-self: flex-start;">Sin lectura de pulso</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORIAL INTERACTIVO -->
+    <section class="card">
+      <div class="history-header">
+        <span class="card-label" style="margin:0;">Historial de Actividad y Alertas (TRAB-01)</span>
+        <div class="filters">
+          <button class="filter-btn active" onclick="setFiltro('todos', this)">Todos</button>
+          <button class="filter-btn" onclick="setFiltro('impacto', this)">🚨 Solo Impactos</button>
+          <button class="filter-btn" onclick="setFiltro('herramientas', this)">🛠️ Herramientas</button>
+        </div>
+      </div>
+      <div class="timeline" id="timeline">
+        <div style="color: var(--muted); text-align: center; padding: 28px 0;">
+          Aún no hay eventos registrados. Las actividades de TRAB-01 aparecerán aquí automáticamente.
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // ================= CONEXIÓN MQTT =================
+    const MQTT_URL  = "ws://172.20.10.6:9001";
+    const MQTT_USER = "admin";
+    const MQTT_PASS = "saraesc";
+
+    const TOPICO_TEL = "wearable/construccion/telemetria";
+    const TOPICO_ALT = "wearable/construccion/alertas";
+
+    // ================= ILUSTRACIONES SVG DE HERRAMIENTAS Y OBRA =================
+    const ICONOS = {
+      martillando: `
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m15 12-8.5 8.5c-.83.83-2.17.83-3 0 0 0 0 0 0 0a2.12 2.12 0 0 1 0-3L12 9"/>
+          <path d="M17.64 15 22 10.64"/><path d="m20.91 11.7-1.25-1.25c-.6-.6-.93-1.4-.93-2.25v-.86L16.01 4.6a5.56 5.56 0 0 0-3.94-1.64H9l.92.82A6.18 6.18 0 0 1 12 8.4v1.56l2 2h2.47l2.26 1.91"/>
+        </svg>`,
+      taladrando: `
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 9c0 .6-.4 1-1 1H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9c.6 0 1 .4 1 1Z"/>
+          <path d="M18 6h4"/><path d="M14 4h3a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-3"/>
+          <path d="m5 10-2 8"/><path d="M12 10v3c0 .6-.4 1-1 1H8"/><path d="m7 18 2-8"/>
+          <path d="M5 22c-1.7 0-3-1.3-3-3 0-.6.4-1 1-1h7c.6 0 1 .4 1 1v2c0 .6-.4 1-1 1Z"/>
+        </svg>`,
+      caminata: `
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="13" cy="4" r="2"/><path d="m10 22 2-7 3 3v4"/><path d="m8 14 2-5 4 1 3 3"/><path d="m7 21 3-7"/>
+        </svg>`,
+      descanso: `
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/>
+          <line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/>
+        </svg>`,
+      impacto: `
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>`
+    };
+
+    const NOMBRES_BONITOS = {
+      descanso: "En Reposo",
+      caminata: "Caminando en Obra",
+      martillando: "Martillando",
+      taladrando: "Usando Taladro",
+      impacto: "¡IMPACTO DETECTADO!"
+    };
+
+    // ================= SONIDO DE ALARMA EN EL COMPUTADOR =================
+    let audioCtx = null;
+    function activarSonido() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const btn = document.getElementById("btnAudio");
+      btn.textContent = "🔊 Alarma Sonora Activa";
+      btn.classList.add("sound-ready");
+      reproducirAlarma(1);
+    }
+
+    function reproducirAlarma(ciclos = 4) {
+      if (!audioCtx) return;
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const t = audioCtx.currentTime;
+      for (let i = 0; i < ciclos; i++) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(920, t + i * 0.34);
+        osc.frequency.setValueAtTime(1240, t + i * 0.34 + 0.16);
+        gain.gain.setValueAtTime(0.4, t + i * 0.34);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + i * 0.34 + 0.31);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(t + i * 0.34);
+        osc.stop(t + i * 0.34 + 0.31);
+      }
+    }
+
+    // ================= HISTORIAL Y FILTROS =================
+    let historial = [];
+    let filtroActual = "todos";
+    let ultimaClaseRegistrada = "";
+
+    function setFiltro(filtro, btn) {
+      filtroActual = filtro;
+      document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderizarHistorial();
+    }
+
+    function limpiarHistorial() {
+      historial = [];
+      ultimaClaseRegistrada = "";
+      renderizarHistorial();
+    }
+
+    function agregarEventoHistorial(clase, descripcion, bpm) {
+      const hora = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      historial.unshift({ clase, descripcion, bpm, hora });
+      if (historial.length > 50) historial.pop();
+      renderizarHistorial();
+    }
+
+    function renderizarHistorial() {
+      const cont = document.getElementById("timeline");
+      const filtrados = historial.filter(item => {
+        if (filtroActual === "impacto") return item.clase === "impacto";
+        if (filtroActual === "herramientas") return item.clase === "martillando" || item.clase === "taladrando";
+        return true;
+      });
+
+      if (filtrados.length === 0) {
+        cont.innerHTML = `<div style="color: var(--muted); text-align: center; padding: 24px 0;">No hay eventos en esta categoría.</div>`;
+        return;
+      }
+
+      cont.innerHTML = filtrados.map(ev => {
+        const esImpacto = ev.clase === "impacto";
+        const icono = ICONOS[ev.clase] || ICONOS.caminata;
+        const titulo = NOMBRES_BONITOS[ev.clase] || ev.clase;
+        const pulsoTxt = ev.bpm > 0 ? `${ev.bpm} LPM` : "Sin pulso";
+        return `
+          <div class="timeline-item ${esImpacto ? "is-impact" : ""}">
+            <div class="tl-left">
+              <div class="tl-badge">${icono}</div>
+              <div>
+                <div class="tl-title">${titulo}</div>
+                <div class="tl-desc">${ev.descripcion}</div>
+              </div>
+            </div>
+            <div class="tl-right">
+              <div class="tl-bpm">♥ ${pulsoTxt}</div>
+              <div class="tl-time">${ev.hora}</div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // ================= ACTUALIZACIÓN DE INTERFAZ =================
+    document.getElementById("toolIconBox").innerHTML = ICONOS.descanso;
+
+    function procesarTelemetria(d) {
+      if (d.worker_id && d.worker_id !== "TRAB-01") return;
+
+      const clase = d.clase || "descanso";
+      const box = document.getElementById("toolIconBox");
+      box.innerHTML = ICONOS[clase] || ICONOS.caminata;
+      box.className = "tool-showcase" + (clase === "impacto" ? " danger" : (clase === "descanso" ? " rest" : ""));
+
+      document.getElementById("actTitle").textContent = NOMBRES_BONITOS[clase] || clase.toUpperCase();
+      document.getElementById("actSub").textContent = d.descripcion || "Actividad monitoreada en tiempo real";
+
+      const chip = document.getElementById("actChip");
+      if (clase === "impacto") {
+        chip.textContent = "🚨 Categoría: Evento de Impacto";
+        chip.style.background = "rgba(244, 63, 94, 0.22)";
+        chip.style.color = "#fda4af";
+        activarBannerImpacto(d.bpm);
+      } else {
+        chip.textContent = d.indeterminado === 1 ? "⏳ Analizando transición..." : "● Actividad confirmada";
+        chip.style.background = "var(--surface-soft)";
+        chip.style.color = "var(--text)";
+      }
+
+      // Frecuencia Cardiaca
+      const heartSvg = document.getElementById("heartSvg");
+      const bpmChip = document.getElementById("bpmChip");
+      if (d.bpm > 0) {
+        document.getElementById("bpmValue").textContent = d.bpm;
+        document.getElementById("bpmSub").textContent = "Latidos por minuto en vivo";
+        heartSvg.classList.add("heart-beat");
+
+        if (d.estado_fc === "taquicardia") {
+          bpmChip.textContent = "⚠️ Pulso elevado (Taquicardia)";
+          bpmChip.style.background = "rgba(245, 158, 11, 0.2)";
+          bpmChip.style.color = "#fcd34d";
+        } else if (d.estado_fc === "bradicardia") {
+          bpmChip.textContent = "⚠️ Pulso bajo (Bradicardia)";
+          bpmChip.style.background = "rgba(245, 158, 11, 0.2)";
+          bpmChip.style.color = "#fcd34d";
+        } else {
+          bpmChip.textContent = "♥ Ritmo cardiaco normal";
+          bpmChip.style.background = "rgba(16, 185, 129, 0.16)";
+          bpmChip.style.color = "#6ee7b7";
+        }
+      } else {
+        document.getElementById("bpmValue").textContent = "--";
+        document.getElementById("bpmSub").textContent = "Sin contacto en el sensor de pulso";
+        heartSvg.classList.remove("heart-beat");
+        bpmChip.textContent = "Esperando lectura de pulso";
+        bpmChip.style.background = "var(--surface-soft)";
+        bpmChip.style.color = "var(--muted)";
+      }
+
+      // Registrar en el historial cuando cambia de actividad o hay impacto
+      if (clase === "impacto" || (d.indeterminado === 0 && clase !== ultimaClaseRegistrada)) {
+        ultimaClaseRegistrada = clase;
+        agregarEventoHistorial(clase, d.descripcion || "Cambio de actividad", d.bpm);
+      }
+    }
+
+    function activarBannerImpacto(bpm) {
+      const banner = document.getElementById("impactBanner");
+      const pulsoInfo = bpm > 0 ? `Pulso registrado: ${bpm} LPM.` : "Sin lectura de pulso en este instante.";
+      document.getElementById("impactDetail").textContent =
+        `TRAB-01 entró en categoría IMPACTO a las ${new Date().toLocaleTimeString()}. ${pulsoInfo}`;
+      banner.style.display = "flex";
+      reproducirAlarma(4);
+    }
+
+    function cerrarBanner() {
+      document.getElementById("impactBanner").style.display = "none";
+    }
+
+    function simularImpacto() {
+      procesarTelemetria({
+        worker_id: "TRAB-01",
+        clase: "impacto",
+        descripcion: "Impacto / movimiento brusco (Prueba)",
+        indeterminado: 0,
+        bpm: 118,
+        estado_fc: "taquicardia"
+      });
+    }
+
+    // ================= CLIENTE MQTT =================
+    const client = mqtt.connect(MQTT_URL, {
+      username: MQTT_USER,
+      password: MQTT_PASS,
+      reconnectPeriod: 3000
+    });
+
+    client.on("connect", () => {
+      document.getElementById("connDot").classList.add("ok");
+      document.getElementById("connLabel").textContent = "TRAB-01 Conectado en vivo";
+      client.subscribe([TOPICO_TEL, TOPICO_ALT]);
+    });
+
+    client.on("close", () => {
+      document.getElementById("connDot").classList.remove("ok");
+      document.getElementById("connLabel").textContent = "Reconectando al servidor...";
+    });
+
+    client.on("message", (topic, payload) => {
+      try {
+        const data = JSON.parse(payload.toString());
+        if (topic === TOPICO_TEL) {
+          procesarTelemetria(data);
+        } else if (topic === TOPICO_ALT && data.tipo === "IMPACTO") {
+          activarBannerImpacto(data.bpm);
+          agregarEventoHistorial("impacto", "Alerta inmediata de impacto", data.bpm);
+        }
+      } catch (e) {
+        console.error("Error leyendo mensaje MQTT:", e);
+      }
+    });
+  </script>
+</body>
+</html>
